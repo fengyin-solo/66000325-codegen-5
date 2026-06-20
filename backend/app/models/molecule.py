@@ -36,3 +36,24 @@ class ADMETResult(BaseModel):
     bioavailability: float
     ruleOfFive: bool
     violations: int
+
+class SimilarMolecule(MoleculeData):
+    similarity: float
+
+class StructureInfo(BaseModel):
+    id: int
+    name: str
+    smiles: str
+    formula: str
+    mw: float
+    category: str
+    atomCount: int
+    bondCount: int
+    elements: List[str]
+
+class MoleculeReport(BaseModel):
+    reportId: str
+    generatedAt: str
+    structure: StructureInfo
+    admet: ADMETResult
+    similarMolecules: List[SimilarMolecule]

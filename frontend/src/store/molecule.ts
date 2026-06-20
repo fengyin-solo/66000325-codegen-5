@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { MoleculeData, ADMETProps } from '../types'
+import type { MoleculeData, ADMETProps, MoleculeReport, StructureInfo, SimilarMolecule } from '../types'
 
 const ATOM_COLORS: Record<string, string> = {
   C: '#6b7280', N: '#3b82f6', O: '#ef4444', S: '#eab308',
@@ -97,6 +97,75 @@ export function computeADMET(mol: { mw: number; logP: number; formula: string })
   }
 }
 
+function generateReportId(): string {
+  const ts = Date.now().toString(36).toUpperCase()
+  const rand = Math.random().toString(36).slice(2, 8).toUpperCase()
+  return `RPT-${ts}-${rand}`
+}
+
+function buildStructureInfo(mol: MoleculeData): StructureInfo {
+  const elements = Array.from(new Set(mol.atoms.map(a => a.element))).sort()
+  return {
+    id: mol.id,
+    name: mol.name,
+    smiles: mol.smiles,
+    formula: mol.formula,
+    mw: mol.mw,
+    category: mol.category,
+    atomCount: mol.atoms.length,
+    bondCount: mol.bonds.length,
+    elements
+  }
+}
+
+function formatReportAsText(report: MoleculeReport): string {
+  const lines: string[] = []
+  lines.push('========================================')
+  lines.push('        候选分子报告')
+  lines.push('========================================')
+  lines.push(`报告编号: ${report.reportId}`)
+  lines.push(`生成时间: ${report.generatedAt}`)
+  lines.push('')
+  lines.push('-------- 结构信息 --------')
+  lines.push(`分子名称: ${report.structure.name}`)
+  lines.push(`分类: ${report.structure.category}`)
+  lines.push(`ID: ${report.structure.id}`)
+  lines.push(`分子式: ${report.structure.formula}`)
+  lines.push(`分子量(MW): ${report.structure.mw}`)
+  lines.push(`SMILES: ${report.structure.smiles}`)
+  lines.push(`原子数: ${report.structure.atomCount}`)
+  lines.push(`键数: ${report.structure.bondCount}`)
+  lines.push(`元素: ${report.structure.elements.join(', ')}`)
+  lines.push('')
+  lines.push('-------- ADMET性质评估 --------')
+  lines.push(`LogP (脂溶性): ${report.admet.logP}`)
+  lines.push(`LogS (溶解度): ${report.admet.logS}`)
+  lines.push(`毒性: ${report.admet.toxicity}`)
+  lines.push(`蛋白结合率: ${report.admet.proteinBinding}%`)
+  lines.push(`代谢稳定性: ${report.admet.metabolicStability}`)
+  lines.push(`生物利用度: ${report.admet.bioavailability}%`)
+  lines.push(`Lipinski五规则: ${report.admet.ruleOfFive ? '通过' : '违反'} (违反项: ${report.admet.violations})`)
+  lines.push('')
+  lines.push('-------- 相似分子推荐 --------')
+  report.similarMolecules.forEach((m, i) => {
+    lines.push(`${i + 1}. ${m.name} [${m.category}] MW=${m.mw} LogP=${m.logP} 相似度=${m.similarity}%`)
+  })
+  lines.push('========================================')
+  return lines.join('\n')
+}
+
+function downloadFile(content: string, filename: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
+
 export const useMoleculeStore = defineStore('molecule', () => {
   const molecules = ref<MoleculeData[]>([])
   const currentMolecule = ref<MoleculeData | null>(null)
@@ -104,12 +173,25 @@ export const useMoleculeStore = defineStore('molecule', () => {
   const searchQuery = ref('')
   const searchResults = ref<MoleculeData[]>([])
   const isLoading = ref(false)
+  const showReport = ref(false)
+  const currentReport = ref<MoleculeReport | null>(null)
 
   const filteredMolecules = computed(() => {
     if (!searchQuery.value) return molecules.value
     const q = searchQuery.value.toLowerCase()
     return molecules.value.filter(m => m.name.toLowerCase().includes(q) || m.category.toLowerCase().includes(q) || m.smiles.toLowerCase().includes(q))
   })
+
+  function buildSimilarMolecules(): SimilarMolecule[] {
+    if (!currentMolecule.value) return []
+    return molecules.value
+      .map(m => ({ ...m, similarity: computeTanimoto(currentMolecule.value!.smiles, m.smiles) }))
+      .filter(m => m.id !== currentMolecule.value!.id)
+      .sort((a, b) => b.similarity - a.similarity)
+      .slice(0, 5)
+  }
+
+  const similarMolecules = computed<SimilarMolecule[]>(() => buildSimilarMolecules())
 
   function loadMolecules() {
     molecules.value = MOCK_MOLECULES.map(m => {
@@ -138,18 +220,59 @@ export const useMoleculeStore = defineStore('molecule', () => {
     return union === 0 ? 0 : Math.round((intersection / union) * 1000) / 10
   }
 
-  const similarMolecules = computed(() => {
-    if (!currentMolecule.value) return []
-    return molecules.value
-      .map(m => ({ ...m, similarity: computeTanimoto(currentMolecule.value!.smiles, m.smiles) }))
-      .filter(m => m.id !== currentMolecule.value!.id)
-      .sort((a, b) => b.similarity - a.similarity)
-      .slice(0, 5)
-  })
+  function generateReport() {
+    if (!currentMolecule.value || !admet.value) return
+    const now = new Date()
+    const pad = (n: number) => n.toString().padStart(2, '0')
+    const generatedAt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+    currentReport.value = {
+      reportId: generateReportId(),
+      generatedAt,
+      structure: buildStructureInfo(currentMolecule.value),
+      admet: { ...admet.value },
+      similarMolecules: buildSimilarMolecules()
+    }
+    showReport.value = true
+  }
+
+  function closeReport() {
+    showReport.value = false
+  }
+
+  function exportReportAsJSON() {
+    if (!currentReport.value) return
+    const json = JSON.stringify(currentReport.value, null, 2)
+    const filename = `${currentReport.value.structure.name}-报告-${currentReport.value.reportId}.json`
+    downloadFile(json, filename, 'application/json')
+  }
+
+  function exportReportAsText() {
+    if (!currentReport.value) return
+    const text = formatReportAsText(currentReport.value)
+    const filename = `${currentReport.value.structure.name}-报告-${currentReport.value.reportId}.txt`
+    downloadFile(text, filename, 'text/plain;charset=utf-8')
+  }
+
+  async function copyReportToClipboard() {
+    if (!currentReport.value) return
+    const text = formatReportAsText(currentReport.value)
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch (e) {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      document.body.removeChild(ta)
+    }
+  }
 
   return {
     molecules, currentMolecule, admet, searchQuery, searchResults, isLoading,
+    showReport, currentReport,
     filteredMolecules, similarMolecules,
-    loadMolecules, selectMolecule, searchMolecules
+    loadMolecules, selectMolecule, searchMolecules,
+    generateReport, closeReport, exportReportAsJSON, exportReportAsText, copyReportToClipboard
   }
 })

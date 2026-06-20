@@ -1,5 +1,9 @@
 from fastapi import APIRouter, HTTPException
 from app.services.admet import parse_smiles, compute_admet
+from app.models.molecule import MoleculeReport, StructureInfo, SimilarMolecule, ADMETResult
+from datetime import datetime
+import random
+import string
 
 router = APIRouter()
 
@@ -26,6 +30,29 @@ MOLECULES = [
     {"id": 20, "name": "卡托普利", "smiles": "CCC(C)C(C(=O)O)NC(=O)CCS", "formula": "C9H15NO3S", "mw": 217.29, "logP": -0.5, "category": "心血管"}
 ]
 
+def compute_tanimoto(smiles1: str, smiles2: str) -> float:
+    set1 = set(smiles1)
+    set2 = set(smiles2)
+    intersection = set1 & set2
+    union = set1 | set2
+    if len(union) == 0:
+        return 0.0
+    return round(len(intersection) / len(union), 4)
+
+def build_similar_molecules(current_id: int, all_mols: list, top_n: int = 5) -> list:
+    current_mol = next((m for m in all_mols if m["id"] == current_id), None)
+    if not current_mol:
+        return []
+    similar = []
+    for mol in all_mols:
+        if mol["id"] == current_id:
+            continue
+        similarity = compute_tanimoto(current_mol["smiles"], mol["smiles"])
+        atoms, bonds = parse_smiles(mol["smiles"])
+        similar.append({**mol, "atoms": atoms, "bonds": bonds, "similarity": similarity})
+    similar.sort(key=lambda x: x["similarity"], reverse=True)
+    return similar[:top_n]
+
 @router.get("/")
 def list_molecules():
     return MOLECULES
@@ -49,3 +76,43 @@ def get_admet(mol_id: int):
 def parse_smiles_endpoint(smiles: str):
     atoms, bonds = parse_smiles(smiles)
     return {"atoms": atoms, "bonds": bonds}
+
+@router.get("/{mol_id}/report", response_model=MoleculeReport)
+def get_report(mol_id: int):
+    mol = next((m for m in MOLECULES if m["id"] == mol_id), None)
+    if not mol:
+        raise HTTPException(status_code=404, detail="Molecule not found")
+    
+    timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    random_str = "".join(random.choices(string.ascii_uppercase + string.digits, k=8))
+    report_id = f"RPT-{timestamp}-{random_str}"
+    generated_at = datetime.now().isoformat()
+    
+    atoms, bonds = parse_smiles(mol["smiles"])
+    elements = list(set(atom["element"] for atom in atoms))
+    
+    structure = StructureInfo(
+        id=mol["id"],
+        name=mol["name"],
+        smiles=mol["smiles"],
+        formula=mol["formula"],
+        mw=mol["mw"],
+        category=mol["category"],
+        atomCount=len(atoms),
+        bondCount=len(bonds),
+        elements=elements
+    )
+    
+    admet_data = compute_admet(mol["mw"], mol["logP"], mol["formula"])
+    admet = ADMETResult(**admet_data)
+    
+    similar_mols_data = build_similar_molecules(mol_id, MOLECULES, top_n=5)
+    similar_molecules = [SimilarMolecule(**sm) for sm in similar_mols_data]
+    
+    return MoleculeReport(
+        reportId=report_id,
+        generatedAt=generated_at,
+        structure=structure,
+        admet=admet,
+        similarMolecules=similar_molecules
+    )
