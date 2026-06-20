@@ -4,25 +4,64 @@ ATOM_COLORS = {"C": "#6b7280", "N": "#3b82f6", "O": "#ef4444", "S": "#eab308", "
 ATOM_RADII = {"C": 0.3, "N": 0.25, "O": 0.22, "S": 0.35, "P": 0.35, "H": 0.15, "F": 0.18, "Cl": 0.3}
 
 def parse_smiles(smiles: str):
+    import re
     atoms, bonds = [], []
     last_atom = -1
     pending_bond = 1
     i = 0
     while i < len(smiles):
         ch = smiles[i]
-        if ch in '()[]':
+        if ch in '()':
             i += 1
+            continue
+        elif ch == '[':
+            j = i + 1
+            while j < len(smiles) and smiles[j] != ']':
+                j += 1
+            inner = smiles[i + 1:j]
+            m = re.match(r'^([A-Za-z][a-z]?)', inner)
+            raw = m.group(1) if m else re.sub(r'[^A-Za-z]', '', inner)
+            element = raw[0].upper() + raw[1:].lower() if len(raw) > 1 else raw.upper()
+            idx = len(atoms)
+            atoms.append({
+                "element": element,
+                "x": float((idx % 3 - 1) * 1.5 + np.random.uniform(-0.3, 0.3)),
+                "y": float((idx // 3 % 3 - 1) * 1.5 + np.random.uniform(-0.3, 0.3)),
+                "z": float((idx // 9 - 1) * 1.5 + np.random.uniform(-0.3, 0.3)),
+                "color": ATOM_COLORS.get(element, "#888888"),
+                "radius": ATOM_RADII.get(element, 0.25)
+            })
+            if last_atom >= 0:
+                bonds.append({"atom1": last_atom, "atom2": idx, "order": pending_bond})
+            last_atom = idx
+            pending_bond = 1
+            i = j + 1
             continue
         elif ch == '=':
             pending_bond = 2; i += 1; continue
         elif ch == '#':
             pending_bond = 3; i += 1; continue
-        elif ch in '-+@':
+        elif ch in '-+@/':
             i += 1; continue
         elif ch.isupper():
             element = ch
-            if i + 1 < len(smiles) and smiles[i + 1].islower():
+            if i + 1 < len(smiles) and smiles[i + 1].islower() and smiles[i + 1] not in 'cnosp':
                 element += smiles[i + 1]; i += 1
+            idx = len(atoms)
+            atoms.append({
+                "element": element,
+                "x": float((idx % 3 - 1) * 1.5 + np.random.uniform(-0.3, 0.3)),
+                "y": float((idx // 3 % 3 - 1) * 1.5 + np.random.uniform(-0.3, 0.3)),
+                "z": float((idx // 9 - 1) * 1.5 + np.random.uniform(-0.3, 0.3)),
+                "color": ATOM_COLORS.get(element, "#888888"),
+                "radius": ATOM_RADII.get(element, 0.25)
+            })
+            if last_atom >= 0:
+                bonds.append({"atom1": last_atom, "atom2": idx, "order": pending_bond})
+            last_atom = idx
+            pending_bond = 1
+        elif ch in 'cnosp':
+            element = ch.upper()
             idx = len(atoms)
             atoms.append({
                 "element": element,
@@ -38,6 +77,11 @@ def parse_smiles(smiles: str):
             pending_bond = 1
         i += 1
     return atoms, bonds
+
+def parse_elements_from_formula(formula: str) -> list:
+    import re
+    matches = re.findall(r'[A-Z][a-z]?', formula)
+    return sorted(set(matches))
 
 def compute_admet(mw: float, log_p: float, formula: str) -> dict:
     log_s = round(0.5 - 0.01 * (mw - 20) - log_p, 2)

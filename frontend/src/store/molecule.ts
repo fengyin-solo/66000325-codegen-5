@@ -51,6 +51,12 @@ function parseSMILES(smiles: string): { atoms: any[]; bonds: any[] } {
   return { atoms, bonds }
 }
 
+function parseElementsFromFormula(formula: string): string[] {
+  const matches = formula.match(/[A-Z][a-z]?/g)
+  if (!matches) return []
+  return Array.from(new Set(matches)).sort()
+}
+
 const MOCK_MOLECULES: Omit<MoleculeData, 'atoms' | 'bonds'>[] = [
   { id: 1, name: '阿司匹林', smiles: 'CC(=O)Oc1ccccc1C(=O)O', formula: 'C9H8O4', mw: 180.16, logP: 1.19, category: '解热镇痛' },
   { id: 2, name: '布洛芬', smiles: 'CC(C)Cc1ccc(cc1)C(C)C(=O)O', formula: 'C13H18O2', mw: 206.28, logP: 3.97, category: '解热镇痛' },
@@ -104,7 +110,7 @@ function generateReportId(): string {
 }
 
 function buildStructureInfo(mol: MoleculeData): StructureInfo {
-  const elements = Array.from(new Set(mol.atoms.map(a => a.element))).sort()
+  const elements = parseElementsFromFormula(mol.formula)
   return {
     id: mol.id,
     name: mol.name,

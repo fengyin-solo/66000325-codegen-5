@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException
-from app.services.admet import parse_smiles, compute_admet
+from app.services.admet import parse_smiles, compute_admet, parse_elements_from_formula
 from app.models.molecule import MoleculeReport, StructureInfo, SimilarMolecule, ADMETResult
 from datetime import datetime
 import random
@@ -89,7 +89,7 @@ def get_report(mol_id: int):
     generated_at = datetime.now().isoformat()
     
     atoms, bonds = parse_smiles(mol["smiles"])
-    elements = list(set(atom["element"] for atom in atoms))
+    elements = parse_elements_from_formula(mol["formula"])
     
     structure = StructureInfo(
         id=mol["id"],
